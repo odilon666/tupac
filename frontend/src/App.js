@@ -303,15 +303,15 @@ const EquipmentCatalog = () => {
       );
     }
 
-    if (filters.type) {
+    if (filters.type && filters.type !== 'all') {
       filtered = filtered.filter(engin => engin.type === filters.type);
     }
 
-    if (filters.brand) {
+    if (filters.brand && filters.brand !== 'all') {
       filtered = filtered.filter(engin => engin.brand === filters.brand);
     }
 
-    if (filters.status) {
+    if (filters.status && filters.status !== 'all') {
       filtered = filtered.filter(engin => engin.status === filters.status);
     }
 
