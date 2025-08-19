@@ -414,7 +414,7 @@ const StatisticsDashboard = () => {
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center">
-              <Calendar className="h-8 w-8 text-purple-600" />
+              <CalendarIcon className="h-8 w-8 text-purple-600" />
               <div className="ml-4">
                 <p className="text-sm font-medium text-gray-600">Réservations</p>
                 <p className="text-2xl font-bold text-gray-900">{stats.total_reservations}</p>
