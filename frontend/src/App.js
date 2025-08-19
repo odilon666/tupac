@@ -1789,17 +1789,17 @@ const Dashboard = () => {
   }, []);
 
   const adminTabs = [
-    { value: "statistics", label: "Tableau de Bord", icon: BarChart3 },
-    { value: "catalog", label: "Catalogue", icon: Activity },
-    { value: "reservations", label: "Réservations", icon: Calendar },
+    { value: "statistics", label: "Tableau de Bord", icon: TrendingUp },
+    { value: "catalog", label: "Catalogue", icon: Settings },
+    { value: "reservations", label: "Réservations", icon: CalendarIcon },
     { value: "users", label: "Utilisateurs", icon: Users },
-    { value: "maintenance", label: "Maintenance", icon: Wrench },
+    { value: "maintenance", label: "Maintenance", icon: Settings },
     { value: "support", label: "Support", icon: MessageSquare },
   ];
 
   const clientTabs = [
-    { value: "catalog", label: "Catalogue", icon: Activity },
-    { value: "reservations", label: "Mes Réservations", icon: Calendar },
+    { value: "catalog", label: "Catalogue", icon: Settings },
+    { value: "reservations", label: "Mes Réservations", icon: CalendarIcon },
     { value: "support", label: "Support", icon: HelpCircle },
   ];
 
