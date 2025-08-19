@@ -403,6 +403,176 @@ async def update_reservation_status(
     
     return {"message": "Reservation status updated"}
 
+# Maintenance routes
+@api_router.get("/maintenances", response_model=List[Maintenance])
+async def get_maintenances(admin: User = Depends(require_admin)):
+    maintenances = await db.maintenances.find().to_list(100)
+    return [Maintenance(**maintenance) for maintenance in maintenances]
+
+@api_router.post("/maintenances", response_model=Maintenance)
+async def create_maintenance(maintenance_data: MaintenanceCreate, admin: User = Depends(require_admin)):
+    # Check if engin exists
+    engin = await db.engins.find_one({"id": maintenance_data.engin_id})
+    if not engin:
+        raise HTTPException(status_code=404, detail="Engin not found")
+    
+    maintenance = Maintenance(**maintenance_data.dict())
+    await db.maintenances.insert_one(maintenance.dict())
+    
+    # Update engin status to maintenance if scheduled for today or past
+    if maintenance.scheduled_date.date() <= datetime.now(timezone.utc).date():
+        await db.engins.update_one(
+            {"id": maintenance_data.engin_id},
+            {"$set": {"status": EnginStatus.MAINTENANCE}}
+        )
+    
+    return maintenance
+
+@api_router.put("/maintenances/{maintenance_id}/complete")
+async def complete_maintenance(maintenance_id: str, admin: User = Depends(require_admin)):
+    maintenance = await db.maintenances.find_one({"id": maintenance_id})
+    if not maintenance:
+        raise HTTPException(status_code=404, detail="Maintenance not found")
+    
+    # Update maintenance status
+    await db.maintenances.update_one(
+        {"id": maintenance_id},
+        {"$set": {
+            "status": MaintenanceStatus.COMPLETED,
+            "completed_date": datetime.now(timezone.utc)
+        }}
+    )
+    
+    # Set engin back to available
+    await db.engins.update_one(
+        {"id": maintenance["engin_id"]},
+        {"$set": {"status": EnginStatus.AVAILABLE}}
+    )
+    
+    return {"message": "Maintenance completed"}
+
+# Support routes
+@api_router.get("/support/tickets", response_model=List[SupportTicket])
+async def get_support_tickets(current_user: User = Depends(get_current_user)):
+    query = {}
+    if current_user.role == UserRole.CLIENT:
+        query["user_id"] = current_user.id
+    
+    tickets = await db.support_tickets.find(query).to_list(100)
+    return [SupportTicket(**ticket) for ticket in tickets]
+
+@api_router.post("/support/tickets", response_model=SupportTicket)
+async def create_support_ticket(ticket_data: SupportTicketCreate, current_user: User = Depends(get_current_user)):
+    ticket = SupportTicket(user_id=current_user.id, **ticket_data.dict())
+    await db.support_tickets.insert_one(ticket.dict())
+    return ticket
+
+@api_router.put("/support/tickets/{ticket_id}/respond")
+async def respond_to_ticket(ticket_id: str, response: str, admin: User = Depends(require_admin)):
+    result = await db.support_tickets.update_one(
+        {"id": ticket_id},
+        {"$set": {
+            "response": response,
+            "status": TicketStatus.RESOLVED,
+            "updated_at": datetime.now(timezone.utc)
+        }}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    
+    return {"message": "Response added to ticket"}
+
+# FAQ routes
+@api_router.get("/support/faq", response_model=List[FAQ])
+async def get_faq():
+    faqs = await db.faqs.find({"is_active": True}).sort("order", 1).to_list(100)
+    return [FAQ(**faq) for faq in faqs]
+
+@api_router.post("/support/faq", response_model=FAQ)
+async def create_faq(faq_data: FAQCreate, admin: User = Depends(require_admin)):
+    faq = FAQ(**faq_data.dict())
+    await db.faqs.insert_one(faq.dict())
+    return faq
+
+# Statistics and Reports routes
+@api_router.get("/admin/statistics")
+async def get_statistics(admin: User = Depends(require_admin)):
+    # Get basic counts
+    total_engins = await db.engins.count_documents({})
+    total_users = await db.users.count_documents({"role": UserRole.CLIENT})
+    total_reservations = await db.reservations.count_documents({})
+    
+    # Get reservation status breakdown
+    reservation_stats = {}
+    for status in ReservationStatus:
+        count = await db.reservations.count_documents({"status": status})
+        reservation_stats[status] = count
+    
+    # Get engin status breakdown
+    engin_stats = {}
+    for status in EnginStatus:
+        count = await db.engins.count_documents({"status": status})
+        engin_stats[status] = count
+    
+    # Calculate revenue (from approved/completed reservations)
+    revenue_pipeline = [
+        {"$match": {"status": {"$in": [ReservationStatus.APPROVED, ReservationStatus.COMPLETED]}}},
+        {"$group": {"_id": None, "total_revenue": {"$sum": "$total_cost"}}}
+    ]
+    revenue_result = await db.reservations.aggregate(revenue_pipeline).to_list(1)
+    total_revenue = revenue_result[0]["total_revenue"] if revenue_result else 0
+    
+    # Get monthly revenue (last 6 months)
+    monthly_revenue = []
+    for i in range(6):
+        month_start = datetime.now(timezone.utc).replace(day=1) - timedelta(days=i*30)
+        month_end = month_start + timedelta(days=30)
+        
+        monthly_pipeline = [
+            {"$match": {
+                "status": {"$in": [ReservationStatus.APPROVED, ReservationStatus.COMPLETED]},
+                "created_at": {"$gte": month_start, "$lt": month_end}
+            }},
+            {"$group": {"_id": None, "revenue": {"$sum": "$total_cost"}}}
+        ]
+        result = await db.reservations.aggregate(monthly_pipeline).to_list(1)
+        revenue = result[0]["revenue"] if result else 0
+        monthly_revenue.append({
+            "month": month_start.strftime("%Y-%m"),
+            "revenue": revenue
+        })
+    
+    return {
+        "total_engins": total_engins,
+        "total_users": total_users,
+        "total_reservations": total_reservations,
+        "total_revenue": total_revenue,
+        "reservation_stats": reservation_stats,
+        "engin_stats": engin_stats,
+        "monthly_revenue": list(reversed(monthly_revenue))
+    }
+
+# User management routes (admin only)
+@api_router.get("/admin/users", response_model=List[User])
+async def get_all_users(admin: User = Depends(require_admin)):
+    users = await db.users.find().to_list(100)
+    return [User(**user) for user in users]
+
+@api_router.put("/admin/users/{user_id}/toggle-active")
+async def toggle_user_active(user_id: str, admin: User = Depends(require_admin)):
+    user = await db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    new_status = not user.get("is_active", True)
+    await db.users.update_one(
+        {"id": user_id},
+        {"$set": {"is_active": new_status}}
+    )
+    
+    return {"message": f"User {'activated' if new_status else 'deactivated'} successfully"}
+
 # Initialize sample data
 @api_router.post("/init-data")
 async def initialize_sample_data():
