@@ -1,15 +1,18 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
+from pydantic import BaseModel, Field, EmailStr
+from typing import List, Optional
 import uuid
-from datetime import datetime
-
+from datetime import datetime, timezone, timedelta
+import jwt
+import bcrypt
+from enum import Enum
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -20,37 +23,376 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 # Create the main app without a prefix
-app = FastAPI()
+app = FastAPI(title="EquipBooker API", version="1.0.0")
 
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
+# Security
+security = HTTPBearer()
+JWT_SECRET = os.environ.get('JWT_SECRET', 'your-secret-key-change-in-production')
+JWT_ALGORITHM = 'HS256'
 
-# Define Models
-class StatusCheck(BaseModel):
+# Enums
+class UserRole(str, Enum):
+    ADMIN = "admin"
+    CLIENT = "client"
+
+class EnginStatus(str, Enum):
+    AVAILABLE = "available"
+    RENTED = "rented"
+    MAINTENANCE = "maintenance"
+
+class ReservationStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    COMPLETED = "completed"
+
+# Models
+class User(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    email: EmailStr
+    name: str
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    role: UserRole = UserRole.CLIENT
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    is_active: bool = True
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+    phone: Optional[str] = None
+    address: Optional[str] = None
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
+class Engin(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str
+    description: str
+    type: str  # pelleteuse, grue, tracteur, etc.
+    brand: str
+    model: str
+    daily_rate: float
+    image_url: Optional[str] = None
+    status: EnginStatus = EnginStatus.AVAILABLE
+    location: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+class EnginCreate(BaseModel):
+    name: str
+    description: str
+    type: str
+    brand: str
+    model: str
+    daily_rate: float
+    image_url: Optional[str] = None
+    location: Optional[str] = None
+
+class Reservation(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    user_id: str
+    engin_id: str
+    start_date: datetime
+    end_date: datetime
+    total_cost: float
+    status: ReservationStatus = ReservationStatus.PENDING
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    notes: Optional[str] = None
+
+class ReservationCreate(BaseModel):
+    engin_id: str
+    start_date: datetime
+    end_date: datetime
+    notes: Optional[str] = None
+
+# Helper functions
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+
+def verify_password(password: str, hashed: str) -> bool:
+    return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
+
+def create_jwt_token(user_id: str, role: str) -> str:
+    payload = {
+        'user_id': user_id,
+        'role': role,
+        'exp': datetime.now(timezone.utc) + timedelta(days=7)
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    try:
+        payload = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        user_id = payload.get('user_id')
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        
+        user = await db.users.find_one({"id": user_id})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        
+        return User(**user)
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.JWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+def require_admin(current_user: User = Depends(get_current_user)):
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return current_user
+
+# Auth routes
+@api_router.post("/auth/register")
+async def register(user_data: UserCreate):
+    # Check if user exists
+    existing_user = await db.users.find_one({"email": user_data.email})
+    if existing_user:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    # Create user
+    hashed_password = hash_password(user_data.password)
+    user = User(**user_data.dict(exclude={'password'}))
+    
+    # Store user and password separately for security
+    user_dict = user.dict()
+    await db.users.insert_one(user_dict)
+    await db.user_credentials.insert_one({
+        "user_id": user.id,
+        "password_hash": hashed_password
+    })
+    
+    token = create_jwt_token(user.id, user.role)
+    return {"user": user, "token": token}
+
+@api_router.post("/auth/login")
+async def login(login_data: UserLogin):
+    # Find user
+    user = await db.users.find_one({"email": login_data.email})
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    
+    # Check password
+    creds = await db.user_credentials.find_one({"user_id": user["id"]})
+    if not creds or not verify_password(login_data.password, creds["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    
+    user_obj = User(**user)
+    token = create_jwt_token(user_obj.id, user_obj.role)
+    return {"user": user_obj, "token": token}
+
+@api_router.get("/auth/me", response_model=User)
+async def get_current_user_info(current_user: User = Depends(get_current_user)):
+    return current_user
+
+# Engin routes
+@api_router.get("/engins", response_model=List[Engin])
+async def get_engins(
+    type: Optional[str] = None,
+    brand: Optional[str] = None,
+    status: Optional[EnginStatus] = None,
+    search: Optional[str] = None
+):
+    query = {}
+    if type:
+        query["type"] = {"$regex": type, "$options": "i"}
+    if brand:
+        query["brand"] = {"$regex": brand, "$options": "i"}
+    if status:
+        query["status"] = status
+    if search:
+        query["$or"] = [
+            {"name": {"$regex": search, "$options": "i"}},
+            {"description": {"$regex": search, "$options": "i"}},
+            {"type": {"$regex": search, "$options": "i"}},
+            {"brand": {"$regex": search, "$options": "i"}}
+        ]
+    
+    engins = await db.engins.find(query).to_list(100)
+    return [Engin(**engin) for engin in engins]
+
+@api_router.get("/engins/{engin_id}", response_model=Engin)
+async def get_engin(engin_id: str):
+    engin = await db.engins.find_one({"id": engin_id})
+    if not engin:
+        raise HTTPException(status_code=404, detail="Engin not found")
+    return Engin(**engin)
+
+@api_router.post("/engins", response_model=Engin)
+async def create_engin(engin_data: EnginCreate, admin: User = Depends(require_admin)):
+    engin = Engin(**engin_data.dict())
+    await db.engins.insert_one(engin.dict())
+    return engin
+
+@api_router.put("/engins/{engin_id}", response_model=Engin)
+async def update_engin(engin_id: str, engin_data: EnginCreate, admin: User = Depends(require_admin)):
+    existing_engin = await db.engins.find_one({"id": engin_id})
+    if not existing_engin:
+        raise HTTPException(status_code=404, detail="Engin not found")
+    
+    updated_engin = Engin(id=engin_id, **engin_data.dict())
+    updated_engin.created_at = existing_engin["created_at"]
+    
+    await db.engins.replace_one({"id": engin_id}, updated_engin.dict())
+    return updated_engin
+
+@api_router.delete("/engins/{engin_id}")
+async def delete_engin(engin_id: str, admin: User = Depends(require_admin)):
+    result = await db.engins.delete_one({"id": engin_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Engin not found")
+    return {"message": "Engin deleted successfully"}
+
+# Reservation routes
+@api_router.get("/reservations", response_model=List[Reservation])
+async def get_reservations(current_user: User = Depends(get_current_user)):
+    query = {}
+    if current_user.role == UserRole.CLIENT:
+        query["user_id"] = current_user.id
+    
+    reservations = await db.reservations.find(query).to_list(100)
+    return [Reservation(**reservation) for reservation in reservations]
+
+@api_router.post("/reservations", response_model=Reservation)
+async def create_reservation(reservation_data: ReservationCreate, current_user: User = Depends(get_current_user)):
+    # Check if engin exists and is available
+    engin = await db.engins.find_one({"id": reservation_data.engin_id})
+    if not engin:
+        raise HTTPException(status_code=404, detail="Engin not found")
+    
+    if engin["status"] != EnginStatus.AVAILABLE:
+        raise HTTPException(status_code=400, detail="Engin not available")
+    
+    # Check for overlapping reservations
+    existing_reservations = await db.reservations.find({
+        "engin_id": reservation_data.engin_id,
+        "status": {"$in": [ReservationStatus.APPROVED, ReservationStatus.PENDING]},
+        "$or": [
+            {"start_date": {"$lte": reservation_data.end_date}, "end_date": {"$gte": reservation_data.start_date}}
+        ]
+    }).to_list(100)
+    
+    if existing_reservations:
+        raise HTTPException(status_code=400, detail="Engin not available for selected dates")
+    
+    # Calculate total cost
+    days = (reservation_data.end_date - reservation_data.start_date).days
+    if days <= 0:
+        raise HTTPException(status_code=400, detail="End date must be after start date")
+    
+    total_cost = days * engin["daily_rate"]
+    
+    # Create reservation
+    reservation = Reservation(
+        user_id=current_user.id,
+        total_cost=total_cost,
+        **reservation_data.dict()
+    )
+    
+    await db.reservations.insert_one(reservation.dict())
+    return reservation
+
+@api_router.put("/reservations/{reservation_id}/status")
+async def update_reservation_status(
+    reservation_id: str, 
+    status: ReservationStatus,
+    admin: User = Depends(require_admin)
+):
+    reservation = await db.reservations.find_one({"id": reservation_id})
+    if not reservation:
+        raise HTTPException(status_code=404, detail="Reservation not found")
+    
+    await db.reservations.update_one(
+        {"id": reservation_id},
+        {"$set": {"status": status}}
+    )
+    
+    # Update engin status based on reservation status
+    if status == ReservationStatus.APPROVED:
+        await db.engins.update_one(
+            {"id": reservation["engin_id"]},
+            {"$set": {"status": EnginStatus.RENTED}}
+        )
+    elif status in [ReservationStatus.REJECTED, ReservationStatus.COMPLETED]:
+        await db.engins.update_one(
+            {"id": reservation["engin_id"]},
+            {"$set": {"status": EnginStatus.AVAILABLE}}
+        )
+    
+    return {"message": "Reservation status updated"}
+
+# Initialize sample data
+@api_router.post("/init-data")
+async def initialize_sample_data():
+    # Create admin user
+    admin_exists = await db.users.find_one({"email": "admin@equipbooker.com"})
+    if not admin_exists:
+        admin = User(
+            email="admin@equipbooker.com",
+            name="Administrateur",
+            role=UserRole.ADMIN
+        )
+        admin_password = hash_password("admin123")
+        
+        await db.users.insert_one(admin.dict())
+        await db.user_credentials.insert_one({
+            "user_id": admin.id,
+            "password_hash": admin_password
+        })
+    
+    # Create sample engins
+    sample_engins = [
+        {
+            "name": "Pelleteuse Caterpillar 320",
+            "description": "Pelleteuse hydraulique sur chenilles, idéale pour les travaux de terrassement",
+            "type": "pelleteuse",
+            "brand": "Caterpillar",
+            "model": "320",
+            "daily_rate": 350.0,
+            "location": "Paris"
+        },
+        {
+            "name": "Grue mobile Liebherr LTM 1030",
+            "description": "Grue mobile 30 tonnes, parfaite pour les chantiers de construction",
+            "type": "grue",
+            "brand": "Liebherr",
+            "model": "LTM 1030",
+            "daily_rate": 450.0,
+            "location": "Lyon"
+        },
+        {
+            "name": "Tracteur John Deere 6120M",
+            "description": "Tracteur agricole polyvalent avec cabine climatisée",
+            "type": "tracteur",
+            "brand": "John Deere",
+            "model": "6120M",
+            "daily_rate": 280.0,
+            "location": "Marseille"
+        },
+        {
+            "name": "Chargeuse Volvo L60H",
+            "description": "Chargeuse sur pneus compacte pour manutention",
+            "type": "chargeuse",
+            "brand": "Volvo",
+            "model": "L60H",
+            "daily_rate": 320.0,
+            "location": "Toulouse"
+        }
+    ]
+    
+    for engin_data in sample_engins:
+        existing = await db.engins.find_one({"name": engin_data["name"]})
+        if not existing:
+            engin = Engin(**engin_data)
+            await db.engins.insert_one(engin.dict())
+    
+    return {"message": "Sample data initialized"}
 
 # Include the router in the main app
 app.include_router(api_router)
