@@ -412,7 +412,7 @@ const EquipmentCatalog = () => {
                 <SelectValue placeholder="Marque" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">Toutes les marques</SelectItem>
+                <SelectItem value="all">Toutes les marques</SelectItem>
                 {getUniqueValues('brand').map(brand => (
                   <SelectItem key={brand} value={brand}>{brand}</SelectItem>
                 ))}
