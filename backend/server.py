@@ -134,6 +134,59 @@ class ReservationCreate(BaseModel):
     end_date: datetime
     notes: Optional[str] = None
 
+class Maintenance(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    engin_id: str
+    type: MaintenanceType
+    status: MaintenanceStatus = MaintenanceStatus.SCHEDULED
+    scheduled_date: datetime
+    completed_date: Optional[datetime] = None
+    description: str
+    cost: Optional[float] = None
+    technician: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class MaintenanceCreate(BaseModel):
+    engin_id: str
+    type: MaintenanceType
+    scheduled_date: datetime
+    description: str
+    cost: Optional[float] = None
+    technician: Optional[str] = None
+    notes: Optional[str] = None
+
+class SupportTicket(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    user_id: str
+    category: TicketCategory
+    status: TicketStatus = TicketStatus.OPEN
+    subject: str
+    description: str
+    response: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class SupportTicketCreate(BaseModel):
+    category: TicketCategory
+    subject: str
+    description: str
+
+class FAQ(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    question: str
+    answer: str
+    category: str
+    order: int = 0
+    is_active: bool = True
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class FAQCreate(BaseModel):
+    question: str
+    answer: str
+    category: str
+    order: int = 0
+
 # Helper functions
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
