@@ -638,6 +638,40 @@ async def initialize_sample_data():
             engin = Engin(**engin_data)
             await db.engins.insert_one(engin.dict())
     
+    # Create sample FAQ entries
+    sample_faqs = [
+        {
+            "question": "Comment faire une réservation ?",
+            "answer": "Pour faire une réservation, connectez-vous à votre compte, parcourez le catalogue d'engins, sélectionnez l'engin souhaité et cliquez sur 'Réserver'. Choisissez vos dates dans le calendrier et confirmez.",
+            "category": "Réservation",
+            "order": 1
+        },
+        {
+            "question": "Puis-je annuler ma réservation ?",
+            "answer": "Oui, vous pouvez annuler votre réservation tant qu'elle n'a pas été approuvée. Contactez le support pour les réservations déjà approuvées.",
+            "category": "Réservation",
+            "order": 2
+        },
+        {
+            "question": "Comment sont calculés les tarifs ?",
+            "answer": "Les tarifs sont calculés en fonction du nombre de jours de location multiplié par le tarif journalier de l'engin. Les tarifs sont affichés TTC.",
+            "category": "Tarification",
+            "order": 3
+        },
+        {
+            "question": "Que faire en cas de panne ?",
+            "answer": "En cas de panne ou de problème technique, contactez immédiatement notre support technique au numéro d'urgence fourni avec votre réservation.",
+            "category": "Technique",
+            "order": 4
+        }
+    ]
+    
+    for faq_data in sample_faqs:
+        existing = await db.faqs.find_one({"question": faq_data["question"]})
+        if not existing:
+            faq = FAQ(**faq_data)
+            await db.faqs.insert_one(faq.dict())
+    
     return {"message": "Sample data initialized"}
 
 # Include the router in the main app
