@@ -28,18 +28,14 @@ import {
   Clock,
   MapPin,
   Euro,
-  BarChart3,
   Users,
-  Wrench,
   MessageSquare,
   HelpCircle,
   CheckCircle,
   AlertTriangle,
   XCircle,
   FileText,
-  Activity,
-  TrendingUp,
-  Tool
+  TrendingUp
 } from "lucide-react";
 
 // Chart.js imports
