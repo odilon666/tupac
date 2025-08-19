@@ -424,7 +424,7 @@ const EquipmentCatalog = () => {
                 <SelectValue placeholder="Statut" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">Tous les statuts</SelectItem>
+                <SelectItem value="all">Tous les statuts</SelectItem>
                 <SelectItem value="available">Disponible</SelectItem>
                 <SelectItem value="rented">Loué</SelectItem>
                 <SelectItem value="maintenance">Maintenance</SelectItem>
