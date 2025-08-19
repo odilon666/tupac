@@ -693,7 +693,7 @@ const MaintenanceManagement = () => {
               <div className="flex justify-between items-start">
                 <div className="space-y-2">
                   <div className="flex items-center space-x-2">
-                    <Tool className="h-4 w-4 text-gray-500" />
+                    <Settings className="h-4 w-4 text-gray-500" />
                     <span className="font-medium">
                       {engins.find(e => e.id === maintenance.engin_id)?.name}
                     </span>
