@@ -49,6 +49,29 @@ class ReservationStatus(str, Enum):
     REJECTED = "rejected"
     COMPLETED = "completed"
 
+class MaintenanceType(str, Enum):
+    PREVENTIVE = "preventive"
+    CORRECTIVE = "corrective"
+    EMERGENCY = "emergency"
+
+class MaintenanceStatus(str, Enum):
+    SCHEDULED = "scheduled"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+class TicketCategory(str, Enum):
+    TECHNICAL = "technical"
+    BILLING = "billing"
+    GENERAL = "general"
+    COMPLAINT = "complaint"
+
+class TicketStatus(str, Enum):
+    OPEN = "open"
+    IN_PROGRESS = "in_progress"
+    RESOLVED = "resolved"
+    CLOSED = "closed"
+
 # Models
 class User(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
