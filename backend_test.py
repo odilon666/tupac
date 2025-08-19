@@ -300,6 +300,231 @@ class EquipBookerAPITester:
         self.token = temp_token
         return success
 
+    # ===== PHASE 2 TESTS =====
+    
+    def test_maintenance_management(self):
+        """Test maintenance management APIs (Phase 2)"""
+        if not self.admin_token:
+            print("❌ No admin token available for maintenance tests")
+            return False
+        
+        if not self.engin_id:
+            print("❌ No engin ID available for maintenance tests")
+            return False
+        
+        # Test CREATE maintenance
+        maintenance_data = {
+            "engin_id": self.engin_id,
+            "type": "preventive",
+            "scheduled_date": (datetime.now() + timedelta(days=1)).isoformat(),
+            "description": "Test maintenance - routine check",
+            "technician": "Test Technician",
+            "cost": 150.0,
+            "notes": "Automated test maintenance"
+        }
+        
+        success1, response = self.run_test(
+            "Create Maintenance",
+            "POST",
+            "maintenances",
+            200,
+            data=maintenance_data,
+            use_admin=True
+        )
+        
+        maintenance_id = None
+        if success1 and 'id' in response:
+            maintenance_id = response['id']
+        
+        # Test GET maintenances
+        success2, response = self.run_test(
+            "Get All Maintenances",
+            "GET",
+            "maintenances",
+            200,
+            use_admin=True
+        )
+        
+        # Test COMPLETE maintenance
+        success3 = True
+        if maintenance_id:
+            success3, _ = self.run_test(
+                "Complete Maintenance",
+                "PUT",
+                f"maintenances/{maintenance_id}/complete",
+                200,
+                use_admin=True
+            )
+        
+        return success1 and success2 and success3
+
+    def test_support_system(self):
+        """Test support system APIs (Phase 2)"""
+        # Test GET FAQ (public)
+        success1, response = self.run_test(
+            "Get FAQ (Public)",
+            "GET",
+            "support/faq",
+            200
+        )
+        
+        # Test CREATE FAQ (admin only)
+        if not self.admin_token:
+            print("❌ No admin token available for FAQ creation")
+            return False
+        
+        faq_data = {
+            "question": "Test FAQ - How to use the API?",
+            "answer": "This is a test FAQ answer created by automated testing.",
+            "category": "API Testing",
+            "order": 99
+        }
+        
+        success2, response = self.run_test(
+            "Create FAQ (Admin)",
+            "POST",
+            "support/faq",
+            200,
+            data=faq_data,
+            use_admin=True
+        )
+        
+        # Test CREATE support ticket (client)
+        ticket_data = {
+            "category": "technical",
+            "subject": "Test Support Ticket",
+            "description": "This is a test support ticket created by automated testing."
+        }
+        
+        success3, response = self.run_test(
+            "Create Support Ticket",
+            "POST",
+            "support/tickets",
+            200,
+            data=ticket_data
+        )
+        
+        ticket_id = None
+        if success3 and 'id' in response:
+            ticket_id = response['id']
+        
+        # Test GET support tickets (admin view)
+        success4, response = self.run_test(
+            "Get Support Tickets (Admin)",
+            "GET",
+            "support/tickets",
+            200,
+            use_admin=True
+        )
+        
+        # Test RESPOND to ticket (admin)
+        success5 = True
+        if ticket_id and self.admin_token:
+            # Special handling for text/plain response
+            url = f"{self.base_url}/support/tickets/{ticket_id}/respond"
+            headers = {
+                'Authorization': f'Bearer {self.admin_token}',
+                'Content-Type': 'text/plain'
+            }
+            response_text = "Thank you for your ticket. This is an automated test response."
+            
+            try:
+                response = requests.put(url, data=response_text, headers=headers)
+                success5 = response.status_code == 200
+                print(f"\n🔍 Testing Respond to Support Ticket...")
+                print(f"   URL: {url}")
+                if success5:
+                    print(f"✅ Passed - Status: {response.status_code}")
+                    self.tests_passed += 1
+                else:
+                    print(f"❌ Failed - Expected 200, got {response.status_code}")
+                self.tests_run += 1
+            except Exception as e:
+                print(f"❌ Failed - Error: {str(e)}")
+                success5 = False
+                self.tests_run += 1
+        
+        return success1 and success2 and success3 and success4 and success5
+
+    def test_statistics_api(self):
+        """Test statistics and reports API (Phase 2)"""
+        if not self.admin_token:
+            print("❌ No admin token available for statistics test")
+            return False
+        
+        success, response = self.run_test(
+            "Get Admin Statistics",
+            "GET",
+            "admin/statistics",
+            200,
+            use_admin=True
+        )
+        
+        if success and response:
+            required_fields = ['total_engins', 'total_users', 'total_reservations', 'total_revenue', 
+                             'reservation_stats', 'engin_stats', 'monthly_revenue']
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if missing_fields:
+                print(f"   ⚠️  Missing fields in statistics: {missing_fields}")
+                return False
+            else:
+                print(f"   ✅ All required statistics fields present")
+                print(f"   📊 Engins: {response.get('total_engins', 0)}, Users: {response.get('total_users', 0)}")
+                print(f"   💰 Revenue: {response.get('total_revenue', 0)}€")
+        
+        return success
+
+    def test_user_management_api(self):
+        """Test user management APIs (Phase 2)"""
+        if not self.admin_token:
+            print("❌ No admin token available for user management test")
+            return False
+        
+        # Test GET all users
+        success1, response = self.run_test(
+            "Get All Users (Admin)",
+            "GET",
+            "admin/users",
+            200,
+            use_admin=True
+        )
+        
+        # Test toggle user active status
+        success2 = True
+        if success1 and response and len(response) > 0:
+            # Find a non-admin user to toggle
+            client_user = None
+            for user in response:
+                if user.get('role') != 'admin':
+                    client_user = user
+                    break
+            
+            if client_user:
+                user_id = client_user['id']
+                success2, _ = self.run_test(
+                    "Toggle User Active Status",
+                    "PUT",
+                    f"admin/users/{user_id}/toggle-active",
+                    200,
+                    use_admin=True
+                )
+                
+                # Toggle back to original state
+                if success2:
+                    success3, _ = self.run_test(
+                        "Toggle User Back to Original",
+                        "PUT",
+                        f"admin/users/{user_id}/toggle-active",
+                        200,
+                        use_admin=True
+                    )
+                    success2 = success2 and success3
+            else:
+                print("   ⚠️  No client users found to test toggle functionality")
+        
+        return success1 and success2
+
 def main():
     print("🚀 Starting EquipBooker API Tests")
     print("=" * 50)
