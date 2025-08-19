@@ -526,13 +526,14 @@ class EquipBookerAPITester:
         return success1 and success2
 
 def main():
-    print("🚀 Starting EquipBooker API Tests")
-    print("=" * 50)
+    print("🚀 Starting EquipBooker API Tests (Phase 1 + Phase 2)")
+    print("=" * 60)
     
     tester = EquipBookerAPITester()
     
-    # Test sequence
+    # Test sequence - Phase 1 + Phase 2
     test_sequence = [
+        # Phase 1 Tests
         ("Initialize Data", tester.test_init_data),
         ("Admin Login", tester.test_admin_login),
         ("Client Registration", tester.test_register_client),
@@ -545,11 +546,24 @@ def main():
         ("Admin Create Engin", tester.test_admin_create_engin),
         ("Admin Update Reservation", tester.test_admin_update_reservation_status),
         ("Unauthorized Access", tester.test_unauthorized_access),
+        
+        # Phase 2 Tests
+        ("🔧 Maintenance Management", tester.test_maintenance_management),
+        ("🎧 Support System", tester.test_support_system),
+        ("📈 Statistics API", tester.test_statistics_api),
+        ("👥 User Management", tester.test_user_management_api),
     ]
     
     print(f"\n📋 Running {len(test_sequence)} test categories...")
+    print("   Phase 1: Basic functionality")
+    print("   Phase 2: Advanced features (Maintenance, Support, Statistics, User Management)")
     
-    for test_name, test_func in test_sequence:
+    phase2_start = 12  # Index where Phase 2 tests start
+    
+    for i, (test_name, test_func) in enumerate(test_sequence):
+        if i == phase2_start:
+            print(f"\n{'🚀 PHASE 2 TESTING STARTS':=^60}")
+        
         print(f"\n{'='*20} {test_name} {'='*20}")
         try:
             test_func()
@@ -557,17 +571,23 @@ def main():
             print(f"❌ Test category '{test_name}' failed with exception: {str(e)}")
     
     # Print final results
-    print(f"\n{'='*50}")
+    print(f"\n{'='*60}")
     print(f"📊 FINAL RESULTS")
-    print(f"{'='*50}")
+    print(f"{'='*60}")
     print(f"Tests passed: {tester.tests_passed}/{tester.tests_run}")
     print(f"Success rate: {(tester.tests_passed/tester.tests_run)*100:.1f}%")
     
+    # Calculate Phase 2 specific results
+    phase2_tests = tester.tests_run - phase2_start if tester.tests_run > phase2_start else 0
+    
     if tester.tests_passed == tester.tests_run:
-        print("🎉 All tests passed!")
+        print("🎉 All tests passed! Both Phase 1 and Phase 2 APIs are working correctly.")
         return 0
     else:
-        print(f"⚠️  {tester.tests_run - tester.tests_passed} tests failed")
+        failed = tester.tests_run - tester.tests_passed
+        print(f"⚠️  {failed} test(s) failed")
+        if phase2_tests > 0:
+            print(f"   Phase 2 features tested: Maintenance, Support, Statistics, User Management")
         return 1
 
 if __name__ == "__main__":
